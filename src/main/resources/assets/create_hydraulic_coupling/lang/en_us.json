@@ -1,9 +1,15 @@
 {
   "block.create_hydraulic_coupling.hydraulic_coupler": "Hydraulic Coupler",
+  "block.create_hydraulic_coupling.hydraulic_coupler.tooltip.summary": "_Splits a kinetic network_ in two. The output _follows the input speed gradually_ instead of starting or stopping at once.",
+  "block.create_hydraulic_coupling.hydraulic_coupler.tooltip.condition1": "Input and output",
+  "block.create_hydraulic_coupling.hydraulic_coupler.tooltip.behaviour1": "The _copper_ side is the _input_, the _brass_ side is the _output_. When placed against a shaft, the output faces away from it. Otherwise the output faces where you look. _Sneak_ to swap.",
+  "block.create_hydraulic_coupling.hydraulic_coupler.tooltip.condition2": "When powered",
+  "block.create_hydraulic_coupling.hydraulic_coupler.tooltip.behaviour2": "The output reaches the input speed following the _ramp curve_ and _ramp time_ set on the sides. The output's load is passed to the input network. If the _input_ is overstressed, the output stops at once; if the _output_ is overstressed, only the output stops.",
   "create_hydraulic_coupling.ramp_curve": "Ramp curve",
   "create.create_hydraulic_coupling.ramp_curve.linear": "Linear",
   "create.create_hydraulic_coupling.ramp_curve.ease_in": "Ease-in",
   "create.create_hydraulic_coupling.ramp_curve.ease_out": "Ease-out",
   "create.create_hydraulic_coupling.ramp_curve.ease_in_out": "Ease-in-out",
-  "create_hydraulic_coupling.ramp_time": "Ramp time"
+  "create_hydraulic_coupling.ramp_time": "Ramp time",
+  "create_hydraulic_coupling.goggles.input_overstressed": "Stopped: input network is overstressed"
 }

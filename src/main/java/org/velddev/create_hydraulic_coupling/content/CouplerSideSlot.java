@@ -23,7 +23,7 @@ public class CouplerSideSlot extends ValueBoxTransform.Sided {
 
     @Override
     protected Vec3 getSouthLocation() {
-        return VecHelper.voxelSpace(8, 8, 15.5); // centre of the face, slightly in front of it
+        return VecHelper.voxelSpace(8, 8, 14.5); // centre of the face, just in front of the casing body (inset 2 px)
     }
 
     @Override

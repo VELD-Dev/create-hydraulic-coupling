@@ -1,7 +1,5 @@
 package org.velddev.create_hydraulic_coupling.content;
 
-import org.velddev.create_hydraulic_coupling.Config;
-import com.mojang.logging.LogUtils;
 import com.simibubi.create.content.kinetics.KineticNetwork;
 import com.simibubi.create.content.kinetics.base.GeneratingKineticBlockEntity;
 import com.simibubi.create.content.kinetics.base.IRotate;
@@ -14,18 +12,46 @@ import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.INamedIc
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollOptionBehaviour;
 import com.simibubi.create.foundation.gui.AllIcons;
 import com.simibubi.create.infrastructure.config.AllConfigs;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import org.jetbrains.annotations.Nullable;
+import org.velddev.create_hydraulic_coupling.Config;
+import org.velddev.create_hydraulic_coupling.ModLang;
+import org.velddev.create_hydraulic_coupling.client.RotationClock;
 import org.velddev.create_hydraulic_coupling.mixins.RotationPropagatorInvoker;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
+/**
+ * The Hydraulic Coupler. {@code FACING} is the output side (brass); the input side (copper) is the opposite face.
+ *
+ * <h2>Two networks, one block</h2>
+ * A Create block entity belongs to one kinetic network only. The coupler belongs to the <b>output</b> network, as its
+ * rotation source. On the input side it does not connect: it reads the speed of the adjacent block, and adds its
+ * load to that block's network through {@link ExternalLoadNetwork} (a mixin on {@code KineticNetwork}).
+ *
+ * <h2>Stress</h2>
+ * Torque-based, like a real fluid coupling (Create's stress is per RPM): the output offers the input network's free
+ * torque as capacity, and the input network carries the output's torque times the input speed.
+ *
+ * <h2>Overstress</h2>
+ * <ul>
+ *   <li>Input overstressed: the output stops at once.</li>
+ *   <li>Output overstressed: only the output network stops. The ramp falls back to one step of speed, so the output
+ *       restarts softly once the overload is removed.</li>
+ * </ul>
+ */
 public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
     public enum RampMode implements INamedIconOptions {
         LINEAR(AllIcons.I_3x3, "linear"),
@@ -48,7 +74,8 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
 
         @Override
         public String getTranslationKey() {
-            return key;
+            // Create prefixes "create." when displaying it: the lang key is create.create_hydraulic_coupling.ramp_curve.<key>
+            return "create_hydraulic_coupling.ramp_curve." + key;
         }
     }
 
@@ -76,14 +103,42 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
         public String getClipboardKey() { return "RampCurve"; }
     }
 
+    private static final float SNAP = 0.05f;
+    private static final float EPSILON = 0.005f;
+
     private RampCurveBehaviour rampCurve;
     private RampTimeBehaviour rampTime;
+
+    // Server state
+    /** Internal ramp position (RPM). Advances every tick. */
+    private float rampSpeed;
+    /** Speed given to Create. Follows {@link #rampSpeed}, at most every {@link Config#SPEED_UPDATE_INTERVAL} ticks. */
     private float generatedSpeed;
     private float rate;
-    private static final float SNAP = 0.05f;
-    private int settleTicks;
+    /** Target the current ramp was started for. */
+    private float rampTarget;
+    /**
+     * Speed change (RPM) the ramp time is measured against, fixed when the target changes: the distance from the
+     * current speed to the target. Every change takes the full ramp time: 0 → 4 RPM, 0 → 128 RPM, stopping from
+     * 128 RPM and reversing from 128 to -128 RPM alike.
+     */
+    private float rampReference;
+    /** Stress capacity per RPM offered to the output network. Kept while the input is not turning. */
+    private float torqueCapacity;
+    private int ticksSinceSpeedUpdate;
     // added after noticing a bug caused by the updating of the
     // network happening too often during level loading
+    private int settleTicks;
+    /** Speed of each output network member per RPM of this coupler, for in-place speed changes. Not saved. */
+    private @Nullable Map<KineticBlockEntity, Float> memberRatios;
+    /** Input network currently carrying this coupler's load. */
+    private @Nullable KineticNetwork loadNetwork;
+
+    // Synced to clients (rendering, goggles)
+    private float inputSpeed;
+    private boolean inputOverStressed;
+    /** Client only: keeps the input rotor's drawn angle continuous when the input speed changes. */
+    private float inputAngleOffset;
 
     public HydraulicCouplerBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
@@ -106,34 +161,96 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
         behaviours.add(rampTime.withFormatter(RampTimeBehaviour::format));
     }
 
-    @Override
-    public float calculateAddedStressCapacity() {
-        float capacity = 256;
-        this.lastCapacityProvided = capacity;
-        return capacity;
+    // ---- Sides --------------------------------------------------------------------------------------------------
+
+    public Direction getOutputSide() {
+        return getBlockState().getValue(HydraulicCouplerBlock.FACING);
     }
+
+    public Direction getInputSide() {
+        return getOutputSide().getOpposite();
+    }
+
+    /** The kinetic block on the input side, if it exposes a shaft towards the coupler. */
+    private @Nullable KineticBlockEntity getUpstream() {
+        if (level == null)
+            return null;
+        BlockPos inputPos = worldPosition.relative(getInputSide());
+        BlockState candidateState = level.getBlockState(inputPos);
+        if (!(candidateState.getBlock() instanceof IRotate rotate))
+            return null;
+        if (!rotate.hasShaftTowards(level, inputPos, candidateState, getOutputSide()))
+            return null;
+        BlockEntity candidate = level.getBlockEntity(inputPos);
+        return candidate instanceof KineticBlockEntity kbe ? kbe : null;
+    }
+
+    /** Speed the upstream block conveys through its face towards the coupler (gearboxes, gearshifts...). */
+    private float faceModifier(KineticBlockEntity upstream) {
+        return RotationPropagatorInvoker.invokeGetAxisModifier(upstream, getOutputSide());
+    }
+
+    // ---- Create hooks -------------------------------------------------------------------------------------------
 
     @Override
     public float getGeneratedSpeed() {
+        if (!(getBlockState().getBlock() instanceof HydraulicCouplerBlock))
+            return 0;
         return generatedSpeed;
     }
 
     @Override
+    public float calculateAddedStressCapacity() {
+        lastCapacityProvided = torqueCapacity;
+        return torqueCapacity;
+    }
+
+    @Override
+    public float calculateStressApplied() {
+        lastStressApplied = 0;
+        return 0;
+    }
+
+    /** Used by the network mixin to drop loads of couplers that were removed or now feed from another network. */
+    public boolean isStillLoading(KineticNetwork network) {
+        return !isRemoved() && level != null && level.getBlockEntity(worldPosition) == this && loadNetwork == network;
+    }
+
+    // ---- Persistence --------------------------------------------------------------------------------------------
+
+    @Override
     protected void read(CompoundTag compound, HolderLookup.Provider registries, boolean clientPacket) {
+        float previousInputSpeed = inputSpeed;
         super.read(compound, registries, clientPacket);
         generatedSpeed = compound.getFloat("GeneratedSpeed");
+        rampSpeed = compound.contains("RampSpeed") ? compound.getFloat("RampSpeed") : generatedSpeed;
         rate = compound.getFloat("Rate");
+        rampTarget = compound.getFloat("RampTarget");
+        rampReference = compound.getFloat("RampReference");
+        torqueCapacity = compound.getFloat("TorqueCapacity");
+        inputSpeed = compound.getFloat("InputSpeed");
+        inputOverStressed = compound.getBoolean("InputOverStressed");
 
         if(!clientPacket) settleTicks = 40; // 40 ticks just for safety margin
 
+        if (clientPacket && level != null && level.isClientSide)
+            inputAngleOffset = RotationClock.compensate(inputAngleOffset, previousInputSpeed, inputSpeed, level);
     }
 
     @Override
     protected void write(CompoundTag compound, HolderLookup.Provider registries, boolean clientPacket) {
         super.write(compound, registries, clientPacket);
         compound.putFloat("GeneratedSpeed", generatedSpeed);
+        compound.putFloat("RampSpeed", rampSpeed);
         compound.putFloat("Rate", rate);
+        compound.putFloat("RampTarget", rampTarget);
+        compound.putFloat("RampReference", rampReference);
+        compound.putFloat("TorqueCapacity", torqueCapacity);
+        compound.putFloat("InputSpeed", inputSpeed);
+        compound.putBoolean("InputOverStressed", inputOverStressed);
     }
+
+    // ---- Logic --------------------------------------------------------------------------------------------------
 
     @Override
     public void tick() {
@@ -150,44 +267,86 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
             return;
         }
 
-        // Avoids useless calculation with ComputeNext.
-        var target = readInputSpeed();
-        if(generatedSpeed == target) return;
+        KineticBlockEntity upstream = getUpstream();
+        float modifier = upstream == null ? 0 : faceModifier(upstream);
+        boolean hardStop = upstream != null && upstream.isOverStressed();
+        float target = upstream == null || hardStop ? 0 : upstream.getTheoreticalSpeed() * modifier;
 
-        float next = computeNext(target);
-        if(next != generatedSpeed) {
+        KineticNetwork upstreamNetwork = upstream != null && upstream.hasNetwork() ? upstream.getOrCreateNetwork() : null;
+        if (upstreamNetwork != loadNetwork) {
+            setLoad(0);
+            loadNetwork = upstreamNetwork;
+        }
+
+        int rampTicks = Math.min(rampTime.getValue(), Config.COUPLER_MAX_TIME.get());
+
+        // 1. Ramp
+        boolean softRestart = false;
+        if (hardStop) {
+            rate = 0;
+            rampSpeed = 0;
+        } else if (isOverStressed() && generatedSpeed != 0 && rampTicks > 0) {
+            // Output overloaded: hold at one step in the current direction until the overload is removed.
+            float step = AllConfigs.server().kinetics.maxRotationSpeed.get() / (float) rampTicks;
+            float held = Math.signum(generatedSpeed) * Math.min(Math.abs(generatedSpeed), step);
+            softRestart = held != rampSpeed;
+            rate = 0;
+            rampSpeed = held;
+        } else if (rampSpeed != target) {
+            if (target != rampTarget || rampReference <= 0) {
+                rampTarget = target;
+                rampReference = Math.abs(target - rampSpeed);
+            }
+            rampSpeed = computeNext(target, rampTicks);
+        }
+
+        // 2. Torque the input network can give (kept while the input is not turning, e.g. while coasting down)
+        float newCapacity = torqueCapacity;
+        if (loadNetwork != null && target != 0) {
+            ExternalLoadNetwork net = (ExternalLoadNetwork) loadNetwork;
+            float free = net.createHydraulicCoupling$getCapacity() - net.createHydraulicCoupling$getStress()
+                    + net.createHydraulicCoupling$getExternalLoad(this);
+            newCapacity = Math.max(0, free) / Math.abs(target);
+        }
+
+        // 3. Hand the speed to Create, at most every SPEED_UPDATE_INTERVAL ticks while ramping
+        ticksSinceSpeedUpdate++;
+        boolean applyNow = rampSpeed != generatedSpeed && (hardStop || softRestart || rampSpeed == target
+                || rampSpeed == 0 || ticksSinceSpeedUpdate >= Config.SPEED_UPDATE_INTERVAL.get());
+        if (applyNow) {
+            torqueCapacity = newCapacity;
+            ticksSinceSpeedUpdate = 0;
             // this update is literally cheaper than base Create's
             // (tho it doesn't serves the same goal)
-            applySpeed(next);
+            applySpeed(rampSpeed);
+        } else if (changed(newCapacity, torqueCapacity)) {
+            torqueCapacity = newCapacity;
+            if (hasNetwork() && isSource())
+                getOrCreateNetwork().updateCapacityFor(this, calculateAddedStressCapacity());
+            setChanged();
+        }
+
+        // 4. Put the output's torque on the input network
+        setLoad(computeDownstreamTorque() * Math.abs(target));
+
+        // 5. Sync what clients display
+        float shownInput = upstream == null ? 0 : upstream.getSpeed() * modifier;
+        if (shownInput != inputSpeed || hardStop != inputOverStressed) {
+            inputSpeed = shownInput;
+            inputOverStressed = hardStop;
+            sendData();
         }
     }
 
-    private float readInputSpeed() {
-        var facing = getBlockState().getValue(HydraulicCouplerBlock.FACING);
-        var inputPos = worldPosition.relative(facing.getOpposite());
-        var inputCandidate = level != null ? level.getBlockEntity(inputPos) : null;
-
-        // hidden nullcheck too, yay!
-        if(!(inputCandidate instanceof KineticBlockEntity kineticBlock)) return 0;
-
-        var candidateState = level.getBlockState(inputPos);
-        if(!(candidateState.getBlock() instanceof IRotate rotate)) return 0;
-
-        if(!rotate.hasShaftTowards(level, inputPos, candidateState, facing)) return 0;
-
-        return kineticBlock.getSpeed() * RotationPropagatorInvoker.invokeGetAxisModifier(kineticBlock, facing);
-    }
-
-    private float computeNext(float target) {
-        // read once per tick; the server limit applies without changing the player's setting
-        int rampTicks = Math.min(rampTime.getValue(), Config.COUPLER_MAX_TIME.get());
+    private float computeNext(float target, int rampTicks) {
         if(rampTicks == 0) {
             rate = 0;
             return target;
         }
 
-        float maxSpeed = AllConfigs.server().kinetics.maxRotationSpeed.get();
-        var error = target - generatedSpeed;
+        // The ramp time is the time to cover the reference change (see rampReference).
+        float maxSpeed = rampReference;
+        var error = target - rampSpeed;
 
         float rateMax;
         float accel;
@@ -230,8 +389,48 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
             return target;
         }
 
-        return generatedSpeed + rate;
+        return rampSpeed + rate;
     }
+
+    private static boolean changed(float a, float b) {
+        return Math.abs(a - b) > EPSILON * Math.max(1, Math.max(Math.abs(a), Math.abs(b)));
+    }
+
+    // ---- Stress -------------------------------------------------------------------------------------------------
+
+    private void setLoad(float stress) {
+        if (loadNetwork == null)
+            return;
+        ExternalLoadNetwork net = (ExternalLoadNetwork) loadNetwork;
+        float current = net.createHydraulicCoupling$getExternalLoad(this);
+        if (stress <= 0 ? current != 0 : changed(stress, current))
+            net.createHydraulicCoupling$setExternalLoad(this, Math.max(0, stress));
+    }
+
+    /**
+     * Torque (stress per RPM) used by the output network and attributed to this coupler.
+     * Zero when the output is stopped or overstressed: a stalled output draws nothing from the input.
+     */
+    private float computeDownstreamTorque() {
+        float rpm = Math.abs(getTheoreticalSpeed());
+        if (overStressed || rpm == 0 || !hasNetwork() || capacity <= 0)
+            return 0;
+        // If other generators also feed the output network, only take our share of its load.
+        float ourCapacity = torqueCapacity * Math.abs(getGeneratedSpeed());
+        float share = Math.min(1, ourCapacity / capacity);
+        return stress * share / rpm;
+    }
+
+    @Override
+    public void invalidate() {
+        super.invalidate();
+        if (level != null && !level.isClientSide) {
+            setLoad(0);
+            loadNetwork = null;
+        }
+    }
+
+    // ---- Speed changes ------------------------------------------------------------------------------------------
 
     private boolean canScaleInPlace(float old, float next) {
         if(old == 0 || next == 0) return false;
@@ -241,26 +440,86 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
         return getOrCreateNetwork().sources.size() == 1;
     }
 
-    private void scaleNetwork(float factor) {
+    /**
+     * Sets every member to {@code its ratio to this coupler × next}. The ratios (1, -1, 2, 0.5... from gears) are
+     * measured once and reused: multiplying the current speeds by {@code next / old} on every update would build up
+     * float rounding errors, and the output would end slightly off the input speed.
+     */
+    private void scaleNetwork(float old, float next) {
         var kineticNetwork = getOrCreateNetwork();
-        for(var member : new ArrayList<>(kineticNetwork.members.keySet())) {
+        List<KineticBlockEntity> members = new ArrayList<>(kineticNetwork.members.keySet());
+
+        if (memberRatios == null || !areRatiosValid(members, old)) {
+            memberRatios = new IdentityHashMap<>();
+            for (KineticBlockEntity member : members)
+                memberRatios.put(member, member.getTheoreticalSpeed() / old);
+        }
+
+        for(var member : members) {
             if(member.isRemoved()) continue;
 
             var previousSpeed = member.getTheoreticalSpeed();
-            member.setSpeed(previousSpeed * factor);
+            member.setSpeed(memberRatios.get(member) * next);
             member.onSpeedChanged(previousSpeed);
             member.sendData();
         }
+        kineticNetwork.sources.put(this, calculateAddedStressCapacity()); // the capacity may have changed too
         kineticNetwork.updateNetwork();
+    }
+
+    /** The ratios are reused only if the members are the same and still turn at those ratios. */
+    private boolean areRatiosValid(List<KineticBlockEntity> members, float old) {
+        if (memberRatios.size() != members.size())
+            return false;
+        for (KineticBlockEntity member : members) {
+            Float ratio = memberRatios.get(member);
+            if (ratio == null || changed(ratio * old, member.getTheoreticalSpeed()))
+                return false;
+        }
+        return true;
     }
 
     private void applySpeed(float next) {
         float old = getTheoreticalSpeed();
         generatedSpeed = next;
         if(canScaleInPlace(old, next)) {
-            scaleNetwork(next / old);
+            scaleNetwork(old, next);
         } else {
+            memberRatios = null;
             updateGeneratedRotation();
         }
+    }
+
+    // ---- Settings (used by the game tests) -----------------------------------------------------------------------
+
+    public RampTimeBehaviour getRampTime() {
+        return rampTime;
+    }
+
+    public RampCurveBehaviour getRampCurve() {
+        return rampCurve;
+    }
+
+    // ---- Client accessors ---------------------------------------------------------------------------------------
+
+    public float getInputSpeed() {
+        return inputSpeed;
+    }
+
+    public float getInputAngleOffset() {
+        return inputAngleOffset;
+    }
+
+    // ---- Goggles ------------------------------------------------------------------------------------------------
+
+    @Override
+    public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
+        boolean added = super.addToGoggleTooltip(tooltip, isPlayerSneaking);
+        // Only explain what Create's own lines can't: why the output stopped although the input turns.
+        if (inputOverStressed) {
+            ModLang.translate("goggles.input_overstressed").style(ChatFormatting.GOLD).forGoggles(tooltip);
+            added = true;
+        }
+        return added;
     }
 }

@@ -1,8 +1,14 @@
 {
-  "parent": "minecraft:block/orientable",
+  "loader": "neoforge:composite",
+  "children": {
+    "casing": {
+      "parent": "create_hydraulic_coupling:block/hydraulic_coupler/casing"
+    },
+    "joint": {
+      "parent": "create_hydraulic_coupling:block/hydraulic_coupler/static_joint"
+    }
+  },
   "textures": {
-    "front": "create:block/brass_casing",
-    "side": "create:block/copper_casing",
-    "top": "create:block/copper_casing"
+    "particle": "create:block/fluid_tank"
   }
 }

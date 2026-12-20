@@ -85,4 +85,14 @@ public class RampTimeBehaviour extends ScrollValueBehaviour {
     public String getClipboardKey() {
         return "RampTime";
     }
+
+    /**
+     * Identifies this behaviour in Create's value-settings packet. Every behaviour returns 0 by default,
+     * and the server applies the panel's choice to the first behaviour with a matching id:
+     * without this, the duration panel would set the curve (added first) instead.
+     */
+    @Override
+    public int netId() {
+        return 1;
+    }
 }

@@ -1,26 +1,26 @@
 {
   "variants": {
     "facing=north": {
-      "model": "create_hydraulic_coupling:item/hydraulic_coupler"
+      "model": "create_hydraulic_coupling:block/hydraulic_coupler"
     },
     "facing=south": {
-      "model": "create_hydraulic_coupling:item/hydraulic_coupler",
+      "model": "create_hydraulic_coupling:block/hydraulic_coupler",
       "y": 180
     },
     "facing=east": {
-      "model": "create_hydraulic_coupling:item/hydraulic_coupler",
+      "model": "create_hydraulic_coupling:block/hydraulic_coupler",
       "y": 90
     },
     "facing=west": {
-      "model": "create_hydraulic_coupling:item/hydraulic_coupler",
+      "model": "create_hydraulic_coupling:block/hydraulic_coupler",
       "y": 270
     },
     "facing=up": {
-      "model": "create_hydraulic_coupling:item/hydraulic_coupler",
+      "model": "create_hydraulic_coupling:block/hydraulic_coupler",
       "x": 270
     },
     "facing=down": {
-      "model": "create_hydraulic_coupling:item/hydraulic_coupler",
+      "model": "create_hydraulic_coupling:block/hydraulic_coupler",
       "x": 90
     }
   }

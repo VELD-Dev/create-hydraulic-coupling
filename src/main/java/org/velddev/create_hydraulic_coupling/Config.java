@@ -16,5 +16,12 @@ public class Config {
                      "Lower it to limit network updates on servers with many or large networks. 0 makes every coupler instant.")
             .defineInRange("couplerMaxTime", RampTimeBehaviour.MAX_TICKS, 0, RampTimeBehaviour.MAX_TICKS);
 
+    public static final ModConfigSpec.IntValue SPEED_UPDATE_INTERVAL = BUILDER
+            .comment("Minimum number of ticks between two speed updates of a coupler's output while it ramps.",
+                     "Every update changes the speed of the whole output network and is sent to nearby players,",
+                     "so higher values are cheaper on large networks but make the ramp coarser.",
+                     "The final speed is always applied at once.")
+            .defineInRange("speedUpdateInterval", 2, 1, 20);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 }

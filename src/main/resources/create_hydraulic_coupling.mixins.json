@@ -4,9 +4,12 @@
   "package": "org.velddev.create_hydraulic_coupling.mixins",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "KineticBlockEntityMixin",
+    "KineticNetworkMixin",
     "RotationPropagatorInvoker"
   ],
   "client": [
+    "client.LevelRendererAccessor"
   ],
   "injectors": {
     "defaultRequire": 1
