@@ -317,31 +317,46 @@ public class CouplerGameTests {
     @GameTest(template = "empty", timeoutTicks = 300)
     public static void opposingOutputSourceDecouples(GameTestHelper helper) {
         Row row = new Row(1);
-        BlockPos motor2 = row.fan(); // in place of the fan
+        BlockPos motor2 = row.shaft().south(); // feeds the gearbox that replaces the first output shaft
         build(helper, row, 20, RampMode.LINEAR, (int) RPM);
-        helper.setBlock(motor2, Blocks.AIR);
+        helper.setBlock(row.shaft(), AllBlocks.GEARBOX.getDefaultState().setValue(BlockStateProperties.AXIS, Direction.Axis.Y));
 
+        float[] coupled = new float[1];
         helper.runAtTickTime(60, () -> {
-            helper.assertTrue(Math.abs(speed(helper, row.shaft2())) == RPM, "output should be at full speed before motor 2 is added");
-            helper.setBlock(motor2, AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(DirectionalKineticBlock.FACING, Direction.WEST));
+            coupled[0] = speed(helper, row.shaft2());
+            helper.assertTrue(Math.abs(coupled[0]) == RPM, "output should be at full speed before motor 2 is added");
+            helper.assertTrue(loadOnMotorNetwork(helper, row) > 0, "the fan's load should be on the input network");
+            helper.setBlock(motor2, AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(DirectionalKineticBlock.FACING, Direction.NORTH));
             CreativeMotorBlockEntity m = helper.getBlockEntity(motor2);
-            m.getBehaviour(ScrollValueBehaviour.TYPE).setValue((int) RPM);
+            // Opposite to what the coupler drives into the gearbox
+            m.getBehaviour(ScrollValueBehaviour.TYPE).setValue((int) RPM * MOTOR2_SIGN);
         });
 
         helper.runAtTickTime(120, () -> {
             helper.assertBlockPresent(AllBlocks.CREATIVE_MOTOR.get(), motor2);
-            helper.assertBlockPresent(AllBlocks.SHAFT.get(), row.shaft());
+            helper.assertBlockPresent(AllBlocks.GEARBOX.get(), row.shaft());
             helper.assertBlockPresent(AllBlocks.SHAFT.get(), row.shaft2());
             helper.assertBlockPresent(ModBlocks.HYDRAULIC_COUPLER.get(), row.coupler());
             float in = speed(helper, row.motor());
-            float out = speed(helper, row.shaft());
-            helper.assertTrue(Math.abs(in) == RPM && Math.abs(out) == RPM, "both sides should turn at " + RPM + ", were " + in + " / " + out);
-            helper.assertTrue(Math.signum(in) == -Math.signum(out), "output should turn the other way, were " + in + " / " + out);
+            float out = speed(helper, row.shaft2());
+            helper.assertTrue(in == RPM, "the input should keep turning, was " + in);
+            helper.assertTrue(out == -coupled[0], "motor 2 should drive the output the other way, was " + out + " (coupled: " + coupled[0] + ")");
             float load = loadOnMotorNetwork(helper, row);
             helper.assertTrue(load == 0, "no stress should reach the input network, was " + load);
+            helper.setBlock(motor2, Blocks.AIR);
+        });
+
+        // Second source gone: the coupler engages again and ramps the output back up in the input's direction.
+        helper.runAtTickTime(200, () -> {
+            float out = speed(helper, row.shaft2());
+            helper.assertTrue(out == coupled[0], "output should be coupled again, was " + out + " (coupled: " + coupled[0] + ")");
+            helper.assertTrue(loadOnMotorNetwork(helper, row) > 0, "the input network should carry the load again");
             helper.succeed();
         });
     }
+
+    /** Makes motor 2 turn the gearbox against the coupler (with -1 it would simply share the network). */
+    private static final int MOTOR2_SIGN = 1;
 
     /** Ramp 0: the coupler behaves like a plain shaft. */
     @GameTest(template = "empty", timeoutTicks = 100)

@@ -78,6 +78,27 @@ public class CouplerScenes {
         h.explain(outputShafts, 3 * 20, PonderPalette.FAST, "128 RPM");
         scene.idle(3 * 20);
 
+        // Explain decoupling: another source drives the output against the input
+        scene.addKeyframe();
+        h.setInput(inputSpeed);
+        h.setOutput(inputSpeed);
+        scene.effects().rotationSpeedIndicator(new BlockPos(4, 1, 2));
+        scene.idle(20);
+        h.explainAndWait(util.select().position(coupler), 3 * 20, PonderPalette.BLUE,
+                "If another source drives the output in the opposite direction...");
+        h.setOutput(-inputSpeed);
+        scene.effects().rotationSpeedIndicator(new BlockPos(0, 1, 2));
+        h.explain(inputShafts, 3 * 20, PonderPalette.FAST, "128 RPM").placeNearTarget();
+        h.explain(outputShafts, 3 * 20, PonderPalette.FAST, "-128 RPM").placeNearTarget();
+        scene.idle(3 * 20 + 10);
+        h.explainAndWait(util.select().position(coupler), 4 * 20, PonderPalette.GREEN,
+                "...the coupler lets go: both sides turn freely and no stress reaches the input");
+        h.explainAndWait(util.select().position(coupler), 3 * 20, PonderPalette.BLUE,
+                "Once that source stops, the output ramps up again");
+        h.setInput(0);
+        h.setOutput(0);
+        scene.idle(10);
+
 
         // Explain config
         Vec3 top = util.vector().blockSurface(coupler, Direction.UP).add(0, -1.5f/16f, 0);

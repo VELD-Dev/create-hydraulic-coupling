@@ -1,5 +1,6 @@
 package org.velddev.create_hydraulic_coupling.content;
 
+import com.simibubi.create.content.kinetics.RotationPropagator;
 import com.simibubi.create.content.kinetics.KineticNetwork;
 import com.simibubi.create.content.kinetics.base.GeneratingKineticBlockEntity;
 import com.simibubi.create.content.kinetics.base.IRotate;
@@ -135,6 +136,10 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
     private @Nullable Map<KineticBlockEntity, Float> memberRatios;
     /** Set when an opposite-direction source clashed with the output network; handled on the next tick. */
     private boolean decouplePending;
+    /** A block of the network that clashed with the output; it takes the output over once this coupler lets go. */
+    private @Nullable BlockPos opposingBlock;
+    /** True while this coupler releases its output network (see {@link #isReleasing}). */
+    private boolean releasing;
     /** Input network currently carrying this coupler's load. */
     private @Nullable KineticNetwork loadNetwork;
 
@@ -290,16 +295,10 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
 
         // Output driven the other way by another source: stay disengaged (generate nothing, pass no stress)
         // until that source goes away, then ramp up again from 0.
-        boolean decoupled = decouplePending || (hasSource() && target != 0
-                && Math.signum(getTheoreticalSpeed()) == -Math.signum(target));
+        boolean decoupled = decouplePending || (target != 0 && isOutputDrivenAgainst(target));
         if (decouplePending) {
             decouplePending = false;
-            rate = 0;
-            rampSpeed = 0;
-            generatedSpeed = 0;
-            memberRatios = null;
-            // Releases the output network; Create then re-propagates the other source through it.
-            updateGeneratedRotation();
+            release();
         }
 
         // 1. Ramp
@@ -330,6 +329,8 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
                     + net.createHydraulicCoupling$getExternalLoad(this);
             newCapacity = Math.max(0, free) / Math.abs(target);
         }
+        if (decoupled)
+            newCapacity = 0;
 
         // 3. Hand the speed to Create, at most every SPEED_UPDATE_INTERVAL ticks while ramping
         ticksSinceSpeedUpdate++;
@@ -349,7 +350,7 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
         }
 
         // 4. Put the output's torque on the input network
-        setLoad(computeDownstreamTorque() * Math.abs(target));
+        setLoad(decoupled ? 0 : computeDownstreamTorque() * Math.abs(target));
 
         // 5. Sync what clients display
         float shownInput = upstream == null ? 0 : upstream.getSpeed() * modifier;
@@ -419,8 +420,78 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
      * network, instead of Create destroying a block. The coupler lets go on its next tick, outside Create's
      * propagation.
      */
-    public void decouple() {
+    public void decouple(BlockPos opposing) {
         decouplePending = true;
+        opposingBlock = opposing;
+    }
+
+    /**
+     * Lets go of the output network so that the other source can take it over:
+     * <ol>
+     *   <li>Detach while still turning: Create clears the blocks this coupler drove and re-propagates the other
+     *       source through them. That propagation reaches this coupler while it still has its old speed; the
+     *       mixin ignores that clash because {@link #isReleasing} is true.</li>
+     *   <li>Stop and leave the old network.</li>
+     *   <li>Re-attach at 0 RPM: the other source now drives this coupler like any shaft.</li>
+     * </ol>
+     */
+    private void release() {
+        rate = 0;
+        rampSpeed = 0;
+        generatedSpeed = 0;
+        memberRatios = null;
+        if (getTheoreticalSpeed() == 0 || hasSource())
+            return; // not driving anything
+        releasing = true;
+        try {
+            detachKinetics();
+        } finally {
+            releasing = false;
+        }
+        float previous = getSpeed();
+        setSpeed(0);
+        setNetwork(null);
+        onSpeedChanged(previous);
+        sendData();
+        attachKinetics();
+
+        // Create only re-propagates from blocks that have a source, which a motor does not: start the clashing
+        // network's propagation again so it takes the output over (otherwise the output would stay still, the
+        // coupler would ramp up again and clash again every tick).
+        BlockPos opposing = opposingBlock;
+        opposingBlock = null;
+        if (opposing != null && level.getBlockEntity(opposing) instanceof KineticBlockEntity other
+                && other.getTheoreticalSpeed() != 0)
+            RotationPropagator.handleAdded(level, opposing, other);
+    }
+
+    /** See {@link #release()}. */
+    public boolean isReleasing() {
+        return releasing;
+    }
+
+    /**
+     * Whether the block on the output face turns against {@code target}, driven by something other than this
+     * coupler: another source has taken the output the other way.
+     */
+    private boolean isOutputDrivenAgainst(float target) {
+        if (level == null)
+            return false;
+        // Once released, the other network drives this coupler through its output face like a shaft.
+        if (hasSource() && getSpeed() != 0 && Math.signum(getSpeed()) == -Math.signum(target))
+            return true;
+        Direction output = getOutputSide();
+        BlockPos outputPos = worldPosition.relative(output);
+        BlockState state = level.getBlockState(outputPos);
+        if (!(state.getBlock() instanceof IRotate rotate) || !rotate.hasShaftTowards(level, outputPos, state, output.getOpposite()))
+            return false;
+        if (!(level.getBlockEntity(outputPos) instanceof KineticBlockEntity neighbour) || neighbour.network == null)
+            return false;
+        if (Objects.equals(neighbour.network, createNetworkId()))
+            return false; // driven by this coupler
+        float conveyed = neighbour.getTheoreticalSpeed()
+                * RotationPropagatorInvoker.invokeGetAxisModifier(neighbour, output.getOpposite());
+        return conveyed != 0 && Math.signum(conveyed) == -Math.signum(target);
     }
 
     /** The coupler whose output network {@code be} belongs to, if that network is driven by a coupler. */
