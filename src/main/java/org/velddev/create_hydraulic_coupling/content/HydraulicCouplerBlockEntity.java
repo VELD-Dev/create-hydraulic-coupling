@@ -12,6 +12,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.INamedIconOptions;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollOptionBehaviour;
 import com.simibubi.create.foundation.gui.AllIcons;
+import org.velddev.create_hydraulic_coupling.gui.CouplerIcon;
 import com.simibubi.create.infrastructure.config.AllConfigs;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -57,10 +58,10 @@ import java.util.Set;
  */
 public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
     public enum RampMode implements INamedIconOptions {
-        LINEAR(AllIcons.I_3x3, "linear"),
-        EASEIN(AllIcons.I_ACTIVE, "ease_in"),
-        EASEOUT(AllIcons.I_ADD_INVERTED_ATTRIBUTE, "ease_out"),
-        EASEINOUT(AllIcons.I_ARM_FORCED_ROUND_ROBIN, "ease_in_out");
+        LINEAR(CouplerIcon.CURVE_LINEAR, "linear"),
+        EASEIN(CouplerIcon.CURVE_EASE_IN, "ease_in"),
+        EASEOUT(CouplerIcon.CURVE_EASE_OUT, "ease_out"),
+        EASEINOUT(CouplerIcon.CURVE_EASE_IN_OUT, "ease_in_out");
 
         private final AllIcons icon;
         private final String key;

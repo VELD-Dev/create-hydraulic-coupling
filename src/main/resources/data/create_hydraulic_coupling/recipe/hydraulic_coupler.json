@@ -2,14 +2,25 @@
   "type": "minecraft:crafting_shaped",
   "category": "misc",
   "pattern": [
-    "CPC"
+    "C~C",
+    "-PB",
+    "C~C"
   ],
   "key": {
+    "~": {
+      "item": "create:copper_sheet"
+    },
     "C": {
-      "item": "create:copper_casing"
+      "item": "minecraft:copper_ingot"
+    },
+    "-": {
+      "item": "create:shaft"
+    },
+    "B": {
+      "item": "create:brass_sheet"
     },
     "P": {
-      "item": "create:mechanical_pump"
+      "item": "minecraft:dried_kelp_block"
     }
   },
   "result": {
