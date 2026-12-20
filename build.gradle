@@ -13,6 +13,7 @@ repositories {
     maven { url = "https://maven.createmod.net" }       // Create, Ponder and Flywheel
     maven { url = "https://mvn.devos.one/snapshots" }   // Registrate
     maven { url = "https://repo.sleeping.town" }        // EMI (dev runs only)
+    maven { url = "https://maven.theillusivec4.top/" }  // Curios (data run only)
 }
 
 base {
@@ -20,6 +21,8 @@ base {
 }
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+// Publish a -sources jar next to the mod jar (also picked up by maven publishing)
+java.withSourcesJar()
 
 neoForge {
     // Specify the version of NeoForge to use.
@@ -59,12 +62,16 @@ neoForge {
 
         data {
             data()
+            // Own game folder, so the mods it needs (see dataRunMods) stay out of the game runs
+            gameDirectory = project.file('run-data')
 
             // example of overriding the workingDirectory set in configureEach above, uncomment if you want to use it
             // gameDirectory = project.file('run-data')
 
             // Specify the modid for data generation, where to output the resulting resource, and where to look for existing resources.
             programArguments.addAll '--mod', project.mod_id, '--all', '--output', file('src/generated/resources/').getAbsolutePath(), '--existing', file('src/main/resources/').getAbsolutePath()
+            // The Ponder lang provider merges the scene texts into the hand-written lang file
+            systemProperty "${project.mod_id}.langFile", file("src/main/resources/assets/${project.mod_id}/lang/en_us.json").getAbsolutePath()
         }
 
         // applies to all the run configs above
@@ -101,6 +108,7 @@ sourceSets.main.resources { srcDir 'src/generated/resources' }
 // Mods loaded in dev runs only, never published as dependencies
 configurations {
     localRuntime
+    dataRunMods
     runtimeClasspath.extendsFrom localRuntime
 }
 
@@ -124,6 +132,10 @@ dependencies {
 
     // EMI in dev runs only (recipe viewer, recipe screenshots): not a dependency of the published mod
     localRuntime "dev.emi:emi-neoforge:${emi_version}"
+
+    // Create's own data generator references Curios: without it, `runData` crashes before ours runs.
+    // Data run only (copied to run-data/mods, see below): Curios is not loaded in the game runs.
+    dataRunMods("top.theillusivec4.curios:curios-neoforge:9.2.2+1.21.1") { transitive = false }
 
     // Example mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
@@ -196,3 +208,10 @@ idea {
         downloadJavadoc = true
     }
 }
+
+// Mods only the data run needs, placed in its own mods folder
+def syncDataRunMods = tasks.register('syncDataRunMods', Sync) {
+    from configurations.dataRunMods
+    into 'run-data/mods'
+}
+tasks.matching { it.name == 'runData' }.configureEach { dependsOn syncDataRunMods }
