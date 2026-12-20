@@ -28,10 +28,12 @@ import org.velddev.create_hydraulic_coupling.client.RotationClock;
 import org.velddev.create_hydraulic_coupling.mixins.RotationPropagatorInvoker;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * The Hydraulic Coupler. {@code FACING} is the output side (brass); the input side (copper) is the opposite face.
@@ -131,6 +133,8 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
     private int settleTicks;
     /** Speed of each output network member per RPM of this coupler, for in-place speed changes. Not saved. */
     private @Nullable Map<KineticBlockEntity, Float> memberRatios;
+    /** Set when an opposite-direction source clashed with the output network; handled on the next tick. */
+    private boolean decouplePending;
     /** Input network currently carrying this coupler's load. */
     private @Nullable KineticNetwork loadNetwork;
 
@@ -233,7 +237,7 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
 
         if(!clientPacket) settleTicks = 40; // 40 ticks just for safety margin
 
-        if (clientPacket && level != null && level.isClientSide)
+        if (level != null && level.isClientSide)
             inputAngleOffset = RotationClock.compensate(inputAngleOffset, previousInputSpeed, inputSpeed, level);
     }
 
@@ -269,10 +273,14 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
 
         KineticBlockEntity upstream = getUpstream();
         float modifier = upstream == null ? 0 : faceModifier(upstream);
-        boolean hardStop = upstream != null && upstream.isOverStressed();
-        float target = upstream == null || hardStop ? 0 : upstream.getTheoreticalSpeed() * modifier;
+        // Perpetual motion guard: the input must ultimately come from a real source, not only from couplers
+        // (this one included). Otherwise treat it as lost: the loop coasts down along the ramp and stops.
+        boolean loop = upstream != null && !isDrivenByRealSource(upstream);
+        KineticBlockEntity driver = loop ? null : upstream;
+        boolean hardStop = driver != null && driver.isOverStressed();
+        float target = driver == null || hardStop ? 0 : driver.getTheoreticalSpeed() * modifier;
 
-        KineticNetwork upstreamNetwork = upstream != null && upstream.hasNetwork() ? upstream.getOrCreateNetwork() : null;
+        KineticNetwork upstreamNetwork = driver != null && driver.hasNetwork() ? driver.getOrCreateNetwork() : null;
         if (upstreamNetwork != loadNetwork) {
             setLoad(0);
             loadNetwork = upstreamNetwork;
@@ -280,9 +288,23 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
 
         int rampTicks = Math.min(rampTime.getValue(), Config.COUPLER_MAX_TIME.get());
 
+        // Output driven the other way by another source: stay disengaged (generate nothing, pass no stress)
+        // until that source goes away, then ramp up again from 0.
+        boolean decoupled = decouplePending || (hasSource() && target != 0
+                && Math.signum(getTheoreticalSpeed()) == -Math.signum(target));
+        if (decouplePending) {
+            decouplePending = false;
+            rate = 0;
+            rampSpeed = 0;
+            generatedSpeed = 0;
+            memberRatios = null;
+            // Releases the output network; Create then re-propagates the other source through it.
+            updateGeneratedRotation();
+        }
+
         // 1. Ramp
         boolean softRestart = false;
-        if (hardStop) {
+        if (hardStop || decoupled) {
             rate = 0;
             rampSpeed = 0;
         } else if (isOverStressed() && generatedSpeed != 0 && rampTicks > 0) {
@@ -390,6 +412,62 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
         }
 
         return rampSpeed + rate;
+    }
+
+    /**
+     * Called (by RotationPropagatorMixin) when a source turning the other way clashes with this coupler's output
+     * network, instead of Create destroying a block. The coupler lets go on its next tick, outside Create's
+     * propagation.
+     */
+    public void decouple() {
+        decouplePending = true;
+    }
+
+    /** The coupler whose output network {@code be} belongs to, if that network is driven by a coupler. */
+    public static @Nullable HydraulicCouplerBlockEntity couplerDriving(@Nullable KineticBlockEntity be) {
+        if (be == null || be.network == null || be.getLevel() == null)
+            return null;
+        // A generator's network id is its own position.
+        if (be.getLevel().getBlockEntity(BlockPos.of(be.network)) instanceof HydraulicCouplerBlockEntity coupler
+                && coupler.isSource() && Objects.equals(coupler.network, be.network))
+            return coupler;
+        return null;
+    }
+
+    /**
+     * Whether {@code upstream} (the block on this coupler's input face) is ultimately driven by something other than
+     * couplers. False for loops that would turn forever on their own:
+     * <ul>
+     *   <li>the output connected back to the input: the input block is in this coupler's own network (the input
+     *       face never connects, so sharing a network can only come from a loop);</li>
+     *   <li>couplers feeding each other: following each coupler source back to its own input only ever leads to
+     *       couplers already visited.</li>
+     * </ul>
+     * An input that is not turning has no network to check and counts as driven (its speed is 0 anyway).
+     */
+    private boolean isDrivenByRealSource(KineticBlockEntity upstream) {
+        if (upstream.network == null)
+            return true;
+        if (Objects.equals(upstream.network, network))
+            return false;
+        Set<HydraulicCouplerBlockEntity> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        visited.add(this);
+        return hasRealSource(upstream.getOrCreateNetwork(), visited);
+    }
+
+    private static boolean hasRealSource(KineticNetwork net, Set<HydraulicCouplerBlockEntity> visited) {
+        for (KineticBlockEntity source : net.sources.keySet()) {
+            if (!(source instanceof HydraulicCouplerBlockEntity coupler))
+                return true; // a motor, a water wheel...
+            if (!visited.add(coupler))
+                continue; // already followed: this path is a cycle
+            KineticBlockEntity input = coupler.getUpstream();
+            if (input == null || input.network == null || Objects.equals(input.network, coupler.network))
+                continue;
+            if (hasRealSource(input.getOrCreateNetwork(), visited))
+                return true;
+        }
+        return false;
     }
 
     private static boolean changed(float a, float b) {

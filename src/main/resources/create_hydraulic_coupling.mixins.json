@@ -6,7 +6,8 @@
   "mixins": [
     "KineticBlockEntityMixin",
     "KineticNetworkMixin",
-    "RotationPropagatorInvoker"
+    "RotationPropagatorInvoker",
+    "RotationPropagatorMixin"
   ],
   "client": [
     "client.LevelRendererAccessor"

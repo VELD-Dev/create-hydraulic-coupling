@@ -1,12 +1,14 @@
 package org.velddev.create_hydraulic_coupling.client;
 
 import dev.engine_room.flywheel.lib.visualization.SimpleBlockEntityVisualizer;
+import net.createmod.ponder.foundation.PonderIndex;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import org.velddev.create_hydraulic_coupling.Main;
+import org.velddev.create_hydraulic_coupling.client.ponder.CouplerPonderPlugin;
 import org.velddev.create_hydraulic_coupling.registry.ModBlockEntities;
 
 @EventBusSubscriber(modid = Main.MODID, value = Dist.CLIENT)
@@ -18,6 +20,8 @@ public final class CouplerClient {
                 .factory(CouplerVisual::new)
                 .skipVanillaRender(be -> true)
                 .apply());
+
+        PonderIndex.addPlugin(new CouplerPonderPlugin());
     }
 
     @SubscribeEvent

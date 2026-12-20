@@ -6,6 +6,7 @@ import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import com.simibubi.create.content.kinetics.simpleRelays.ShaftBlock;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
@@ -195,6 +196,149 @@ public class CouplerGameTests {
             helper.assertBlockPresent(ModBlocks.HYDRAULIC_COUPLER.get(), row.coupler());
             float after = speed(helper, row.fan());
             helper.assertTrue(after == -before[0], "output should have reversed to " + -before[0] + ", was " + after);
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Regression: output connected back to the input (through cogwheels). Once the motor is removed, the loop must
+     * coast down and stop instead of driving itself forever.
+     * <pre>
+     *   z=1: motor → cog → coupler → cog        (cogs mesh with the row below)
+     *   z=2:         cog → shaft  → cog
+     * </pre>
+     */
+    @GameTest(template = "empty", timeoutTicks = 300)
+    public static void loopBackStopsWithoutSource(GameTestHelper helper) {
+        BlockPos motorPos = new BlockPos(0, 1, 1);
+        BlockPos inputCog = new BlockPos(1, 1, 1);
+        BlockPos couplerPos = new BlockPos(2, 1, 1);
+        BlockPos outputCog = new BlockPos(3, 1, 1);
+        BlockPos loopShaft = new BlockPos(2, 1, 2);
+        var cog = AllBlocks.COGWHEEL.getDefaultState().setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+
+        helper.setBlock(motorPos, AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(DirectionalKineticBlock.FACING, Direction.EAST));
+        helper.setBlock(inputCog, cog);
+        helper.setBlock(couplerPos, ModBlocks.HYDRAULIC_COUPLER.get().defaultBlockState().setValue(DirectionalKineticBlock.FACING, Direction.EAST));
+        helper.setBlock(outputCog, cog);
+        helper.setBlock(inputCog.south(), cog);
+        helper.setBlock(outputCog.south(), cog);
+        HydraulicCouplerBlockEntity coupler = helper.getBlockEntity(couplerPos);
+        coupler.getRampTime().setValue(40);
+        CreativeMotorBlockEntity motor = helper.getBlockEntity(motorPos);
+        motor.getBehaviour(ScrollValueBehaviour.TYPE).setValue((int) RPM);
+
+        // Close the loop once the output has reached the input speed, then remove the source.
+        helper.runAtTickTime(60, () -> helper.setBlock(loopShaft, AllBlocks.SHAFT.getDefaultState().setValue(ShaftBlock.AXIS, Direction.Axis.X)));
+        helper.runAtTickTime(80, () -> helper.setBlock(motorPos, Blocks.AIR));
+
+        helper.runAtTickTime(200, () -> {
+            for (BlockPos pos : new BlockPos[] {inputCog, outputCog, inputCog.south(), outputCog.south(), loopShaft})
+                helper.assertTrue(helper.getLevel().getBlockEntity(helper.absolutePos(pos)) instanceof KineticBlockEntity,
+                        "loop block at " + pos + " should still be there");
+            helper.assertBlockPresent(ModBlocks.HYDRAULIC_COUPLER.get(), couplerPos);
+            helper.assertTrue(speed(helper, outputCog) == 0, "loop should have stopped, output cog at " + speed(helper, outputCog));
+            helper.assertTrue(speed(helper, inputCog) == 0, "loop should have stopped, input cog at " + speed(helper, inputCog));
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Regression: two couplers feeding each other (the layout of the edge_case2 Ponder schematic). Each one drives
+     * the network the other reads, so once the motor is removed they must coast down instead of turning forever.
+     * <pre>
+     *   z=1:                cog ← coupler A ← cog         (A outputs west)
+     *   z=2: motor → shaft → cog → coupler B → cog → shaft  (B outputs east; cogs mesh with the row above)
+     * </pre>
+     */
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public static void twoCouplerCycleStopsWithoutSource(GameTestHelper helper) {
+        BlockPos motorPos = new BlockPos(0, 1, 2);
+        BlockPos[] shafts = {new BlockPos(1, 1, 2), new BlockPos(5, 1, 2)};
+        BlockPos[] cogs = {new BlockPos(2, 1, 2), new BlockPos(4, 1, 2), new BlockPos(2, 1, 1), new BlockPos(4, 1, 1)};
+        BlockPos couplerB = new BlockPos(3, 1, 2);
+        BlockPos couplerA = new BlockPos(3, 1, 1);
+        var cog = AllBlocks.COGWHEEL.getDefaultState().setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+        var shaft = AllBlocks.SHAFT.getDefaultState().setValue(ShaftBlock.AXIS, Direction.Axis.X);
+
+        helper.setBlock(motorPos, AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(DirectionalKineticBlock.FACING, Direction.EAST));
+        for (BlockPos pos : shafts)
+            helper.setBlock(pos, shaft);
+        for (BlockPos pos : cogs)
+            helper.setBlock(pos, cog);
+        helper.setBlock(couplerB, ModBlocks.HYDRAULIC_COUPLER.get().defaultBlockState().setValue(DirectionalKineticBlock.FACING, Direction.EAST));
+        helper.setBlock(couplerA, ModBlocks.HYDRAULIC_COUPLER.get().defaultBlockState().setValue(DirectionalKineticBlock.FACING, Direction.WEST));
+        for (BlockPos pos : new BlockPos[] {couplerA, couplerB})
+            ((HydraulicCouplerBlockEntity) helper.getBlockEntity(pos)).getRampTime().setValue(40);
+        CreativeMotorBlockEntity motor = helper.getBlockEntity(motorPos);
+        motor.getBehaviour(ScrollValueBehaviour.TYPE).setValue((int) RPM);
+
+        helper.runAtTickTime(100, () -> {
+            helper.assertTrue(speed(helper, shafts[1]) != 0, "the far shaft should turn while the motor runs");
+            helper.setBlock(motorPos, Blocks.AIR);
+        });
+
+        helper.runAtTickTime(300, () -> {
+            helper.assertBlockPresent(ModBlocks.HYDRAULIC_COUPLER.get(), couplerA);
+            helper.assertBlockPresent(ModBlocks.HYDRAULIC_COUPLER.get(), couplerB);
+            for (BlockPos pos : shafts)
+                helper.assertTrue(speed(helper, pos) == 0, "the cycle should have stopped, shaft at " + pos + " turns at " + speed(helper, pos));
+            for (BlockPos pos : cogs)
+                helper.assertTrue(speed(helper, pos) == 0, "the cycle should have stopped, cog at " + pos + " turns at " + speed(helper, pos));
+            helper.succeed();
+        });
+    }
+
+    /** Couplers in series are not a loop: motor → coupler → coupler → shaft must keep turning. */
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void chainedCouplersStillWork(GameTestHelper helper) {
+        BlockPos motorPos = new BlockPos(1, 1, 1);
+        BlockPos shaftPos = new BlockPos(4, 1, 1);
+        helper.setBlock(motorPos, AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(DirectionalKineticBlock.FACING, Direction.EAST));
+        for (BlockPos pos : new BlockPos[] {new BlockPos(2, 1, 1), new BlockPos(3, 1, 1)}) {
+            helper.setBlock(pos, ModBlocks.HYDRAULIC_COUPLER.get().defaultBlockState().setValue(DirectionalKineticBlock.FACING, Direction.EAST));
+            ((HydraulicCouplerBlockEntity) helper.getBlockEntity(pos)).getRampTime().setValue(20);
+        }
+        helper.setBlock(shaftPos, AllBlocks.SHAFT.getDefaultState().setValue(ShaftBlock.AXIS, Direction.Axis.X));
+        CreativeMotorBlockEntity motor = helper.getBlockEntity(motorPos);
+        motor.getBehaviour(ScrollValueBehaviour.TYPE).setValue((int) RPM);
+
+        helper.runAtTickTime(100, () -> {
+            helper.assertTrue(Math.abs(speed(helper, shaftPos)) == RPM, "the last shaft should turn at " + RPM + ", was " + speed(helper, shaftPos));
+            helper.succeed();
+        });
+    }
+
+    /**
+     * A second source turning the output the other way: the coupler lets go instead of Create destroying a block.
+     * Both sides then turn independently, in opposite directions, and no stress reaches the input network.
+     * <pre>  motor → coupler → shaft → shaft ← motor 2 (opposite direction)</pre>
+     */
+    @GameTest(template = "empty", timeoutTicks = 300)
+    public static void opposingOutputSourceDecouples(GameTestHelper helper) {
+        Row row = new Row(1);
+        BlockPos motor2 = row.fan(); // in place of the fan
+        build(helper, row, 20, RampMode.LINEAR, (int) RPM);
+        helper.setBlock(motor2, Blocks.AIR);
+
+        helper.runAtTickTime(60, () -> {
+            helper.assertTrue(Math.abs(speed(helper, row.shaft2())) == RPM, "output should be at full speed before motor 2 is added");
+            helper.setBlock(motor2, AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(DirectionalKineticBlock.FACING, Direction.WEST));
+            CreativeMotorBlockEntity m = helper.getBlockEntity(motor2);
+            m.getBehaviour(ScrollValueBehaviour.TYPE).setValue((int) RPM);
+        });
+
+        helper.runAtTickTime(120, () -> {
+            helper.assertBlockPresent(AllBlocks.CREATIVE_MOTOR.get(), motor2);
+            helper.assertBlockPresent(AllBlocks.SHAFT.get(), row.shaft());
+            helper.assertBlockPresent(AllBlocks.SHAFT.get(), row.shaft2());
+            helper.assertBlockPresent(ModBlocks.HYDRAULIC_COUPLER.get(), row.coupler());
+            float in = speed(helper, row.motor());
+            float out = speed(helper, row.shaft());
+            helper.assertTrue(Math.abs(in) == RPM && Math.abs(out) == RPM, "both sides should turn at " + RPM + ", were " + in + " / " + out);
+            helper.assertTrue(Math.signum(in) == -Math.signum(out), "output should turn the other way, were " + in + " / " + out);
+            float load = loadOnMotorNetwork(helper, row);
+            helper.assertTrue(load == 0, "no stress should reach the input network, was " + load);
             helper.succeed();
         });
     }
