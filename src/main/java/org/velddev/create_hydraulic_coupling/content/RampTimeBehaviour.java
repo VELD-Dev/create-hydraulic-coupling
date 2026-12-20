@@ -19,14 +19,14 @@ import org.velddev.create_hydraulic_coupling.Config;
 public class RampTimeBehaviour extends ScrollValueBehaviour {
 
     public static final int DEFAULT_TICKS = 40;
-    public static final int MAX_TICKS = Config.couplerMaxTime; // 60 minutes
+    public static final int MAX_TICKS = 60 * 60 * 20; // 60 minutes
 
     private static final int TICKS_PER_SECOND = 20;
     private static final int TICKS_PER_MINUTE = 60 * TICKS_PER_SECOND;
 
     public RampTimeBehaviour(Component label, SmartBlockEntity be, ValueBoxTransform slot) {
         super(label, be, slot);
-        between(0, MAX_TICKS);  // the default range is 0..1 and setValue clamps to it
+        between(0, MAX_TICKS);  // the default range is 0..1 and setValue clamps to it; the server limit is applied at use
         value = DEFAULT_TICKS;  // direct assignment: we are still inside the block entity's constructor
     }
 
@@ -45,6 +45,7 @@ public class RampTimeBehaviour extends ScrollValueBehaviour {
             case 1 -> Math.max(1, settings.value()) * TICKS_PER_SECOND;
             default -> Math.max(1, settings.value()) * TICKS_PER_MINUTE;
         };
+        ticks = Math.min(ticks, Config.COUPLER_MAX_TIME.get()); // runs on the server: show players what they will get
         if (!settings.equals(getValueSettings()))
             playFeedbackSound(this);
         setValue(ticks);

@@ -1,5 +1,6 @@
 package org.velddev.create_hydraulic_coupling.content;
 
+import org.velddev.create_hydraulic_coupling.Config;
 import com.mojang.logging.LogUtils;
 import com.simibubi.create.content.kinetics.KineticNetwork;
 import com.simibubi.create.content.kinetics.base.GeneratingKineticBlockEntity;
@@ -8,7 +9,6 @@ import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BehaviourType;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
-import com.simibubi.create.foundation.blockEntity.behaviour.CenteredSideValueBoxTransform;
 import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.INamedIconOptions;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollOptionBehaviour;
@@ -79,7 +79,6 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
     private RampCurveBehaviour rampCurve;
     private RampTimeBehaviour rampTime;
     private float generatedSpeed;
-    private int rampTicks = 1200;
     private float rate;
     private static final float SNAP = 0.05f;
     private int settleTicks;
@@ -96,13 +95,13 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
         rampCurve = new RampCurveBehaviour(
                 Component.translatable("create_hydraulic_coupling.ramp_curve"),
                 this,
-                new CenteredSideValueBoxTransform((state, dir) -> dir.getAxis() != state.getValue(HydraulicCouplerBlock.FACING).getAxis())
+                new CouplerSideSlot(-4) // input half (copper)
         );
         behaviours.add(rampCurve);
         rampTime = new RampTimeBehaviour(
                 Component.translatable("create_hydraulic_coupling.ramp_time"),
                 this,
-                new CenteredSideValueBoxTransform((state, dir) -> dir.getAxis() != state.getValue(HydraulicCouplerBlock.FACING).getAxis())
+                new CouplerSideSlot(4) // output half (brass)
         );
         behaviours.add(rampTime.withFormatter(RampTimeBehaviour::format));
     }
@@ -180,6 +179,8 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
     }
 
     private float computeNext(float target) {
+        // read once per tick; the server limit applies without changing the player's setting
+        int rampTicks = Math.min(rampTime.getValue(), Config.COUPLER_MAX_TIME.get());
         if(rampTicks == 0) {
             rate = 0;
             return target;

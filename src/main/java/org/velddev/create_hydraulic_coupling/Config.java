@@ -1,38 +1,20 @@
 package org.velddev.create_hydraulic_coupling;
 
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.Item;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.common.ModConfigSpec;
+import org.velddev.create_hydraulic_coupling.content.RampTimeBehaviour;
 
-import java.util.List;
-import java.util.Set;
-import java.util.stream.Collectors;
-
-// An example config class. This is not required, but it's a good idea to have one to keep your config organized.
-// Demonstrates how to use Neo's config APIs
-@EventBusSubscriber(modid = Main.MODID, bus = EventBusSubscriber.Bus.MOD)
+/**
+ * Server config: one file per world (serverconfig/), controlled by the server and synced to players.
+ * Only readable while a world is loaded: call get() at the point of use, never in a static initializer.
+ */
 public class Config {
     private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
 
-    private static final ModConfigSpec.IntValue COUPLER_MAX_TIME = BUILDER
-            .comment("Sets the coupler maximum ramp duration, in order to limit Create networks ticking in servers with large networks.")
-            .defineInRange("couplerMaxTime", 40, 0, 20 * 60 * 60);
-
+    public static final ModConfigSpec.IntValue COUPLER_MAX_TIME = BUILDER
+            .comment("Longest ramp a hydraulic coupler may use, in ticks (20 = 1 second).",
+                     "Longer settings are clamped without being changed, so raising this value restores them.",
+                     "Lower it to limit network updates on servers with many or large networks. 0 makes every coupler instant.")
+            .defineInRange("couplerMaxTime", RampTimeBehaviour.MAX_TICKS, 0, RampTimeBehaviour.MAX_TICKS);
 
     static final ModConfigSpec SPEC = BUILDER.build();
-
-    public static int couplerMaxTime;
-
-    private static boolean validateItemName(final Object obj) {
-        return obj instanceof String itemName && BuiltInRegistries.ITEM.containsKey(ResourceLocation.parse(itemName));
-    }
-
-    @SubscribeEvent
-    static void onLoad(final ModConfigEvent event) {
-        couplerMaxTime = COUPLER_MAX_TIME.get();
-    }
 }
