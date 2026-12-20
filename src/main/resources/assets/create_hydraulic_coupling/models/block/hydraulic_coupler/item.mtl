@@ -1,0 +1,15 @@
+newmtl casing
+map_Kd #casing
+
+newmtl copper
+map_Kd #copper
+
+newmtl brass
+map_Kd #brass
+
+newmtl joint
+map_Kd #joint
+
+newmtl casing_end
+map_Kd #casing_end
+

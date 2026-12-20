@@ -1,0 +1,10 @@
+{
+  "loader": "neoforge:obj",
+  "model": "create_hydraulic_coupling:models/block/hydraulic_coupler/output_rotor.obj",
+  "flip_v": true,
+  "render_type": "minecraft:cutout",
+  "textures": {
+    "brass": "create:block/brass_block",
+    "particle": "create:block/brass_block"
+  }
+}

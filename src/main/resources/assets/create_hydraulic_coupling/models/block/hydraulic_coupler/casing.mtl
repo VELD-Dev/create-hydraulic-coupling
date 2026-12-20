@@ -1,0 +1,6 @@
+newmtl casing
+map_Kd #casing
+
+newmtl casing_end
+map_Kd #casing_end
+

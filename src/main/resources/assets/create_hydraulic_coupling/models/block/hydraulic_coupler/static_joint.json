@@ -1,0 +1,10 @@
+{
+  "loader": "neoforge:obj",
+  "model": "create_hydraulic_coupling:models/block/hydraulic_coupler/static_joint.obj",
+  "flip_v": true,
+  "render_type": "minecraft:cutout",
+  "textures": {
+    "joint": "create:block/hose",
+    "particle": "create:block/hose"
+  }
+}

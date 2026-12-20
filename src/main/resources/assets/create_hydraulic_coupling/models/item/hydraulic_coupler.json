@@ -1,3 +1,15 @@
 {
-  "parent": "create_hydraulic_coupling:block/hydraulic_coupler"
+  "parent": "minecraft:block/block",
+  "loader": "neoforge:obj",
+  "model": "create_hydraulic_coupling:models/block/hydraulic_coupler/item.obj",
+  "flip_v": true,
+  "render_type": "minecraft:cutout",
+  "textures": {
+    "casing": "create:block/fluid_tank",
+    "copper": "minecraft:block/copper_block",
+    "brass": "create:block/brass_block",
+    "joint": "create:block/hose",
+    "particle": "create:block/fluid_tank",
+    "casing_end": "create:block/hose_pulley"
+  }
 }

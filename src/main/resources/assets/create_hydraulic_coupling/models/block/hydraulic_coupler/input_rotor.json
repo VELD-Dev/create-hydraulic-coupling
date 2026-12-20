@@ -1,0 +1,10 @@
+{
+  "loader": "neoforge:obj",
+  "model": "create_hydraulic_coupling:models/block/hydraulic_coupler/input_rotor.obj",
+  "flip_v": true,
+  "render_type": "minecraft:cutout",
+  "textures": {
+    "copper": "minecraft:block/copper_block",
+    "particle": "minecraft:block/copper_block"
+  }
+}
