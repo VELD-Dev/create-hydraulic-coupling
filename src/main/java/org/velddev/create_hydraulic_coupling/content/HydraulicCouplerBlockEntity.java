@@ -318,6 +318,12 @@ public class HydraulicCouplerBlockEntity extends GeneratingKineticBlockEntity {
             if (target != rampTarget || rampReference <= 0) {
                 rampTarget = target;
                 rampReference = Math.abs(target - rampSpeed);
+                // Ease-in-out keeps its current rate across a target change and scales its acceleration on the
+                // reference. A target change close to the current speed (e.g. a clutch switched off and quickly
+                // back on) gave a tiny acceleration that could not absorb that rate: the output overshot and
+                // oscillated around the input forever. Keep the reference large enough for the current rate.
+                if (rampCurve.get() == RampMode.EASEINOUT && rampTicks > 0)
+                    rampReference = Math.max(rampReference, Math.abs(rate) * rampTicks);
             }
             rampSpeed = computeNext(target, rampTicks);
         }

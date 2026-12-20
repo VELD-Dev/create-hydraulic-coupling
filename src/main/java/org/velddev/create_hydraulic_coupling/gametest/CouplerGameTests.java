@@ -358,6 +358,109 @@ public class CouplerGameTests {
     /** Makes motor 2 turn the gearbox against the coupler (with -1 it would simply share the network). */
     private static final int MOTOR2_SIGN = 1;
 
+    // Regression: a clutch toggled quickly during the ramp, then left disengaged, must let the output stop.
+    // One row per curve (z = 1..4), all toggled with the same period.
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public static void clutchToggledEveryTick(GameTestHelper helper) {
+        clutchToggling(helper, 1);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public static void clutchToggledEvery3Ticks(GameTestHelper helper) {
+        clutchToggling(helper, 3);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public static void clutchToggledEvery10Ticks(GameTestHelper helper) {
+        clutchToggling(helper, 10);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public static void clutchToggledEvery20Ticks(GameTestHelper helper) {
+        clutchToggling(helper, 20);
+    }
+
+    /**
+     * Per row: motor → clutch → coupler → shaft → shaft, ramp 40 ticks. The clutches are switched every
+     * {@code period} ticks while the couplers ramp, then left disengaged: the outputs must coast down and stop.
+     */
+    private static void clutchToggling(GameTestHelper helper, int period) {
+        RampMode[] curves = RampMode.values();
+        int start = 30, end = start + 4 * Math.max(period, 10) + 1;
+        for (int z = 1; z <= curves.length; z++) {
+            int row = z;
+            BlockPos clutchPos = new BlockPos(2, 1, row);
+            BlockPos couplerPos = new BlockPos(3, 1, row);
+            helper.setBlock(new BlockPos(1, 1, row), AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(DirectionalKineticBlock.FACING, Direction.EAST));
+            helper.setBlock(clutchPos, AllBlocks.CLUTCH.getDefaultState().setValue(BlockStateProperties.AXIS, Direction.Axis.X));
+            helper.setBlock(couplerPos, ModBlocks.HYDRAULIC_COUPLER.get().defaultBlockState().setValue(DirectionalKineticBlock.FACING, Direction.EAST));
+            HydraulicCouplerBlockEntity coupler = helper.getBlockEntity(couplerPos);
+            coupler.getRampTime().setValue(40);
+            coupler.getRampCurve().setValue(curves[z - 1].ordinal());
+            for (int x = 4; x <= 5; x++)
+                helper.setBlock(new BlockPos(x, 1, row), AllBlocks.SHAFT.getDefaultState().setValue(ShaftBlock.AXIS, Direction.Axis.X));
+            CreativeMotorBlockEntity motor = helper.getBlockEntity(new BlockPos(1, 1, row));
+            motor.getBehaviour(ScrollValueBehaviour.TYPE).setValue((int) RPM);
+            BlockPos power = clutchPos.above();
+            for (int t = start; t < end; t += period) {
+                boolean disengage = ((t - start) / period) % 2 == 0;
+                helper.runAtTickTime(t, () -> helper.setBlock(power, disengage ? Blocks.REDSTONE_BLOCK : Blocks.AIR));
+            }
+            helper.runAtTickTime(end, () -> helper.setBlock(power, Blocks.REDSTONE_BLOCK)); // left disengaged
+        }
+
+        helper.runAtTickTime(end + 40 + 80, () -> {
+            StringBuilder failures = new StringBuilder();
+            for (int z = 1; z <= curves.length; z++) {
+                HydraulicCouplerBlockEntity coupler = helper.getBlockEntity(new BlockPos(3, 1, z));
+                float out = speed(helper, new BlockPos(5, 1, z));
+                if (out != 0)
+                    failures.append(String.format(" [%s: shaft %.3f, coupler %.3f, generated %.3f, source %s]",
+                            curves[z - 1], out, coupler.getSpeed(), coupler.getGeneratedSpeed(), coupler.source));
+            }
+            helper.assertTrue(failures.isEmpty(), "period " + period + ": outputs still turning:" + failures);
+            helper.succeed();
+        });
+    }
+
+    /**
+     * Regression: ease-in-out, input cut for 10 ticks near the end of the ramp, then back for good. The output used to
+     * oscillate around the input speed forever (its acceleration was scaled on the tiny remaining distance).
+     * One row per cut moment (z = 1..6).
+     */
+    @GameTest(template = "empty", timeoutTicks = 400)
+    public static void easeInOutSettlesAfterQuickCut(GameTestHelper helper) {
+        int[] cutAt = {20, 25, 30, 34, 38, 42};
+        for (int i = 0; i < cutAt.length; i++) {
+            int z = i + 1;
+            BlockPos clutchPos = new BlockPos(2, 1, z);
+            BlockPos couplerPos = new BlockPos(3, 1, z);
+            helper.setBlock(new BlockPos(1, 1, z), AllBlocks.CREATIVE_MOTOR.getDefaultState().setValue(DirectionalKineticBlock.FACING, Direction.EAST));
+            helper.setBlock(clutchPos, AllBlocks.CLUTCH.getDefaultState().setValue(BlockStateProperties.AXIS, Direction.Axis.X));
+            helper.setBlock(couplerPos, ModBlocks.HYDRAULIC_COUPLER.get().defaultBlockState().setValue(DirectionalKineticBlock.FACING, Direction.EAST));
+            HydraulicCouplerBlockEntity coupler = helper.getBlockEntity(couplerPos);
+            coupler.getRampTime().setValue(40);
+            coupler.getRampCurve().setValue(RampMode.EASEINOUT.ordinal());
+            helper.setBlock(new BlockPos(4, 1, z), AllBlocks.SHAFT.getDefaultState().setValue(ShaftBlock.AXIS, Direction.Axis.X));
+            CreativeMotorBlockEntity motor = helper.getBlockEntity(new BlockPos(1, 1, z));
+            motor.getBehaviour(ScrollValueBehaviour.TYPE).setValue((int) RPM);
+            BlockPos power = clutchPos.above();
+            helper.runAtTickTime(cutAt[i], () -> helper.setBlock(power, Blocks.REDSTONE_BLOCK));
+            helper.runAtTickTime(cutAt[i] + 10, () -> helper.setBlock(power, Blocks.AIR));
+        }
+
+        helper.runAtTickTime(42 + 10 + 3 * 40, () -> {
+            StringBuilder failures = new StringBuilder();
+            for (int i = 0; i < cutAt.length; i++) {
+                float out = speed(helper, new BlockPos(4, 1, i + 1));
+                if (out != RPM)
+                    failures.append(" [cut at ").append(cutAt[i]).append(": ").append(out).append("]");
+            }
+            helper.assertTrue(failures.isEmpty(), "outputs should have settled at " + RPM + ":" + failures);
+            helper.succeed();
+        });
+    }
+
     /** Ramp 0: the coupler behaves like a plain shaft. */
     @GameTest(template = "empty", timeoutTicks = 100)
     public static void noRampIsInstant(GameTestHelper helper) {
