@@ -1,3 +1,9 @@
 {
-  "block.create_hydraulic_coupling.hydraulic_coupler": "Hydraulic Coupler"
+  "block.create_hydraulic_coupling.hydraulic_coupler": "Hydraulic Coupler",
+  "create_hydraulic_coupling.ramp_curve": "Ramp curve",
+  "create.create_hydraulic_coupling.ramp_curve.linear": "Linear",
+  "create.create_hydraulic_coupling.ramp_curve.ease_in": "Ease-in",
+  "create.create_hydraulic_coupling.ramp_curve.ease_out": "Ease-out",
+  "create.create_hydraulic_coupling.ramp_curve.ease_in_out": "Ease-in-out",
+  "create_hydraulic_coupling.ramp_time": "Ramp time"
 }
